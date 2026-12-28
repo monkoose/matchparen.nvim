@@ -243,6 +243,11 @@ local function searchpair(id, co, skip_fn, callback)
          return
       end
 
+      if id ~= state.id then
+         callback()
+         return
+      end
+
       if found_line then
          local res = skip_fn(found_line, found_col, capture)
          if res == STATUS.abort then
@@ -254,11 +259,6 @@ local function searchpair(id, co, skip_fn, callback)
             callback(found_line, found_col)
             return
          end
-      end
-
-      if id ~= state.id then
-         callback()
-         return
       end
 
       if batch_counter < MAX_BATCH then
