@@ -75,7 +75,7 @@ end
 ---Returns skip function for `search.match_pos()`
 ---@param line integer 0-based line number
 ---@param col integer 0-based column number
----@return SkipFunction
+---@return matchparen.SkipFunction
 function M.skip_by_region(line, col)
    if is_syntax_off() then
       return function()

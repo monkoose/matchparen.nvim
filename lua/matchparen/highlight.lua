@@ -209,7 +209,7 @@ local function is_inside_fold(line)
 end
 
 ---Returns matched bracket option and its column or nil
----@return MatchPairTable|nil # Searching bracket table
+---@return matchparen.MatchPairTable|nil # Searching bracket table
 ---@return integer # Line number
 ---@return integer # Column number
 local function get_bracket()
@@ -232,7 +232,7 @@ end
 ---vim.schedule() to avoid blocking neovim ui
 ---@param id integer # Search id
 ---@param co thread
----@param skip_fn SkipFunction
+---@param skip_fn matchparen.SkipFunction
 ---@param callback fun(matchline?: integer, matchcol?: integer)
 local function searchpair(id, co, skip_fn, callback)
    local co_ok, found_line, found_col, capture = coroutine.resume(co)

@@ -8,7 +8,7 @@ local cached_matchpairs
 
 local M = {}
 
----@param config? MatchParenConfig
+---@param config? matchparen.Config
 local function set_options(config)
    if not config then
       return
@@ -193,7 +193,7 @@ local function create_commands()
 end
 
 ---Initializes the plugin
----@param config MatchParenConfig
+---@param config matchparen.Config
 function M.setup(config)
    disable_builtin()
    set_options(config)
