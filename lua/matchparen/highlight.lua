@@ -10,7 +10,6 @@ local fn = vim.fn
 local M = {}
 local namespace = api.nvim_create_namespace("matchparen.nvim")
 local extmarks_bufnr = nil
-local batch_counter = 0
 local MAX_BATCH = 10
 
 ---Returns first found index and full match substring (if pattern
@@ -235,45 +234,51 @@ end
 ---@param skip_fn matchparen.SkipFunction
 ---@param callback fun(matchline?: integer, matchcol?: integer)
 local function searchpair(id, co, skip_fn, callback)
-   local co_ok, found_line, found_col, capture = coroutine.resume(co)
-   if not co_ok then
-      callback()
-      return
-   end
+   local batch_counter = 0
 
-   if found_line then
-      local res = skip_fn(found_line, found_col, capture)
-      if res == STATUS.abort then
+   local function step()
+      local co_ok, found_line, found_col, capture = coroutine.resume(co)
+      if not co_ok then
          callback()
          return
       end
 
-      if res == STATUS.ok then
-         callback(found_line, found_col)
-         return
-      end
-   end
-
-   if id ~= state.id then
-      callback()
-      return
-   end
-
-   if batch_counter < MAX_BATCH then
-      batch_counter = batch_counter + 1
-      searchpair(id, co, skip_fn, callback)
-   else
-      batch_counter = 0
-
-      M.remove()
-      vim.schedule(function()
-         if coroutine.status(co) == "dead" then
+      if found_line then
+         local res = skip_fn(found_line, found_col, capture)
+         if res == STATUS.abort then
             callback()
             return
          end
-         searchpair(id, co, skip_fn, callback)
-      end)
+
+         if res == STATUS.ok then
+            callback(found_line, found_col)
+            return
+         end
+      end
+
+      if id ~= state.id then
+         callback()
+         return
+      end
+
+      if batch_counter < MAX_BATCH then
+         batch_counter = batch_counter + 1
+         step()
+      else
+         batch_counter = 0
+
+         M.remove()
+         vim.schedule(function()
+            if coroutine.status(co) == "dead" then
+               callback()
+               return
+            end
+            step()
+         end)
+      end
    end
+
+   step()
 end
 
 ---Wrapper for nvim_buf_set_extmark()
@@ -337,7 +342,6 @@ function M.update()
 
    vim.schedule(function()
       searchpair(id, co, skip_fn, function(matchline, matchcol)
-         batch_counter = 0
          if id ~= state.id or changedtick ~= api.nvim_buf_get_changedtick(0) then
             return
          end
