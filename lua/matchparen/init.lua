@@ -69,9 +69,22 @@ local function create_autocmds()
 
    ---@param ev string|string[]
    ---@param ot vim.api.keyset.create_autocmd
+   ---@return integer
    local function autocmd(ev, ot)
       ot.group = augroup
-      api.nvim_create_autocmd(ev, ot)
+      return api.nvim_create_autocmd(ev, ot)
+   end
+
+   local safestate_id = 0
+   local function update_on_safestate()
+      pcall(api.nvim_del_autocmd, safestate_id)
+      safestate_id = autocmd("SafeState", {
+         once = true,
+         callback = function()
+            update_matchpairs()
+            hl.update()
+         end,
+      })
    end
 
    autocmd("InsertEnter", {
@@ -82,7 +95,6 @@ local function create_autocmds()
             hl.update()
          end
       end,
-      desc = "Highlight matching pairs",
    })
 
    autocmd("ModeChanged", {
@@ -90,21 +102,11 @@ local function create_autocmds()
       callback = function()
          state.in_insert = false
       end,
-      desc = "Update in_insert option",
    })
 
-   autocmd("BufWinEnter", {
-      callback = function()
-         autocmd("SafeState", {
-            once = true,
-            callback = function(ev)
-               if ev.buf == api.nvim_get_current_buf() then
-                  hl.update()
-               end
-            end,
-         })
-      end,
-      desc = "Highlight matching pairs on SafeState",
+   autocmd({ "BufWinEnter", "WinEnter", "FileType" }, {
+      callback = update_on_safestate,
+      desc = "Update the matching pairs highlight",
    })
 
    autocmd({
@@ -117,7 +119,7 @@ local function create_autocmds()
       callback = function()
          hl.update()
       end,
-      desc = "Highlight matching pairs",
+      desc = "Update the matching pairs highlight",
    })
 
    autocmd({ "WinLeave", "BufLeave", "TermEnter" }, {
@@ -125,22 +127,13 @@ local function create_autocmds()
          hl.remove()
          state.id = state.id + 1
       end,
-      desc = "Hide matching pairs highlight",
-   })
-
-   autocmd({ "WinEnter", "BufWinEnter", "FileType" }, {
-      callback = function()
-         update_matchpairs()
-      end,
-      desc = "Update cache of matchpairs option",
+      desc = "Hide the matching pairs highlight",
    })
 
    autocmd("OptionSet", {
       pattern = "matchpairs",
-      callback = function()
-         update_matchpairs()
-      end,
-      desc = "Update cache of matchpairs option",
+      callback = update_on_safestate,
+      desc = "Update the matching pairs highlight",
    })
 end
 
@@ -176,6 +169,9 @@ end
 ---Disables the plugin
 local function disable()
    delete_autocmds()
+   -- Invalidate state
+   state.id = state.id + 1
+   state.in_insert = false
    require("matchparen.highlight").remove()
 end
 
