@@ -6,35 +6,12 @@ local STATUS = require("matchparen.enum").STATUS
 
 local api = vim.api
 local fn = vim.fn
+local byte = string.byte
 
 local M = {}
 local namespace = api.nvim_create_namespace("matchparen.nvim")
 local extmarks_bufnr = nil
 local MAX_BATCH = 10
-
----Returns first found index and full match substring (if pattern
----is in a capture) in the `text` or nil
----@param text string
----@param pattern string
----@param init? integer same as in string.find
----@return integer|nil, string|nil
-local function find_forward(text, pattern, init)
-   local index, _, bracket = text:find(pattern, init and init + 1)
-   return index, bracket
-end
-
----Returns first backward index and full match substring in the `text` or nil
----@param reversed_text string
----@param pattern string
----@param init? integer same as in string.find
----@return integer|nil, string|nil
-local function find_backward(reversed_text, pattern, init)
-   local length = #reversed_text + 1
-   local index, _, bracket = reversed_text:find(pattern, init and length - init + 1)
-   if index then
-      return length - index, bracket
-   end
-end
 
 ---Returns table of `count` lines starting from `start`
 ---@param start integer 0-based line number
@@ -44,137 +21,171 @@ local function get_lines(start, count)
    return api.nvim_buf_get_lines(0, start, start + count, false)
 end
 
----Returns coroutine for finding `pattern` on the `line` and below
----Yields after each position check (match found or line advance)
----@param pattern string
+---Yields every bracket in `text` from `start` (1-based) in forward order.
+---@param text string
+---@param line integer 0-based line number
+---@param start integer 1-based byte offset
+---@param left_byte integer
+---@param right_byte integer
+local function yield_brackets(text, line, start, left_byte, right_byte)
+   local i = start
+   local length = #text
+   while i <= length do
+      local c = byte(text, i)
+      if c == left_byte then
+         coroutine.yield(line, i - 1, left_byte)
+      elseif c == right_byte then
+         coroutine.yield(line, i - 1, right_byte)
+      end
+      i = i + 1
+   end
+end
+
+---Yields every bracket in `text` backwards from `start` (1-based).
+---@param text string
+---@param line integer 0-based line number
+---@param start integer 1-based byte offset
+---@param left_byte integer
+---@param right_byte integer
+local function yield_brackets_backward(text, line, start, left_byte, right_byte)
+   local i = start
+   while i >= 1 do
+      local c = byte(text, i)
+      if c == left_byte then
+         coroutine.yield(line, i - 1, left_byte)
+      elseif c == right_byte then
+         coroutine.yield(line, i - 1, right_byte)
+      end
+      i = i - 1
+   end
+end
+
+---Returns coroutine for finding matching brackets on the `line` and below
+---Yields for each found bracket and after each line advance
+---@param left_byte integer opening bracket byte
+---@param right_byte integer closing bracket byte
 ---@param line integer 0-based line number
 ---@param col integer 0-based column number
 ---@param count integer number of lines to process
 ---@return thread
-local function forward_matches(pattern, line, col, count)
+local function forward_matches(left_byte, right_byte, line, col, count)
    local curr_line = line
    local visible_count = 0
-   local index = col + 1 ---@type integer?
-   local lines = get_lines(curr_line, count)
+   local line_offset = col + 2
+   local chunk_size = 2
+   local lines = get_lines(curr_line, math.min(1, count))
    local idx = 1
-   local text = lines[idx]
+   local text = lines[1]
 
    return coroutine.create(function()
       while text do
-         local capture
-         index, capture = find_forward(text, pattern, index)
-         if index then
-            coroutine.yield(curr_line, index - 1, capture)
+         yield_brackets(text, curr_line, line_offset, left_byte, right_byte)
+         line_offset = 1
+
+         visible_count = visible_count + 1
+         curr_line = curr_line + 1
+         idx = idx + 1
+
+         if opts.skip_folds then
+            local fold_end = fn.foldclosedend(curr_line + 1)
+            while fold_end ~= -1 do
+               local skipped = fold_end - curr_line
+               curr_line = fold_end
+               visible_count = visible_count + 1
+               idx = idx + skipped
+               fold_end = fn.foldclosedend(curr_line + 1)
+            end
          else
-            visible_count = visible_count + 1
-            curr_line = curr_line + 1
-            idx = idx + 1
-
-            if opts.skip_folds then
-               local fold_end = fn.foldclosedend(curr_line + 1)
-               while fold_end ~= -1 do
-                  local skipped = fold_end - curr_line
-                  curr_line = fold_end
-                  visible_count = visible_count + 1
-                  idx = idx + skipped
-                  fold_end = fn.foldclosedend(curr_line + 1)
-               end
-            else
-               local fold_start = fn.foldclosed(curr_line + 1)
-               if fold_start ~= -1 and fold_start ~= curr_line + 1 then
-                  visible_count = visible_count - 1
-               end
+            local fold_start = fn.foldclosed(curr_line + 1)
+            if fold_start ~= -1 and fold_start ~= curr_line + 1 then
+               visible_count = visible_count - 1
             end
-
-            text = lines[idx]
-            if not text and visible_count < count then
-               lines = get_lines(curr_line, count - visible_count)
-               idx = 1
-               text = lines[idx]
-            end
-
-            coroutine.yield()
          end
+
+         text = lines[idx]
+         if not text and visible_count < count then
+            local fetch_count = math.min(chunk_size, count - visible_count)
+            lines = get_lines(curr_line, fetch_count)
+            chunk_size = chunk_size * 2
+            idx = 1
+            text = lines[1]
+         end
+
+         coroutine.yield()
       end
    end)
 end
 
----@param lines string[]
----@param i integer
----@return string|nil
-local function reverse_line(lines, i)
-   return lines[i] and lines[i]:reverse()
-end
-
----Returns coroutine for finding `pattern` on the `line` and above
----Yields after each position check (match found or line advance)
----@param pattern string
+---Returns coroutine for finding matching brackets on the `line` and above
+---Yields for each found bracket and after each line advance
+---@param left_byte integer opening bracket byte
+---@param right_byte integer closing bracket byte
 ---@param line integer 0-based line number
 ---@param col integer 0-based column number
 ---@param count integer number of lines to process
 ---@return thread
-local function backward_matches(pattern, line, col, count)
+local function backward_matches(left_byte, right_byte, line, col, count)
    local curr_line = line
    local visible_count = 0
-   local index = col + 1 ---@type integer?
-
-   local fetch_start = math.max(0, curr_line - count + 1)
-   local lines = get_lines(fetch_start, curr_line - fetch_start + 1)
+   local cursor_col = col
+   local first_line = true
+   local chunk_size = 2
+   local lines = get_lines(curr_line, count > 0 and 1 or 0)
    local idx = #lines
-   local reversed_text = reverse_line(lines, idx)
+   local text = lines[idx]
 
    return coroutine.create(function()
-      while reversed_text do
-         local capture
-         index, capture = find_backward(reversed_text, pattern, index)
-         if index then
-            coroutine.yield(curr_line, index - 1, capture)
+      while text do
+         local start = first_line and cursor_col or #text
+         yield_brackets_backward(text, curr_line, start, left_byte, right_byte)
+         first_line = false
+
+         visible_count = visible_count + 1
+         curr_line = curr_line - 1
+         idx = idx - 1
+
+         if opts.skip_folds then
+            local fold_start = fn.foldclosed(curr_line + 1)
+            while fold_start ~= -1 do
+               local target = fold_start - 2
+               local skipped = curr_line - target
+               curr_line = target
+               visible_count = visible_count + 1
+               idx = idx - skipped
+               fold_start = fn.foldclosed(curr_line + 1)
+            end
          else
-            visible_count = visible_count + 1
-            curr_line = curr_line - 1
-            idx = idx - 1
-
-            if opts.skip_folds then
-               local fold_start = fn.foldclosed(curr_line + 1)
-               while fold_start ~= -1 do
-                  local target = fold_start - 2
-                  local skipped = curr_line - target
-                  curr_line = target
-                  visible_count = visible_count + 1
-                  idx = idx - skipped
-                  fold_start = fn.foldclosed(curr_line + 1)
-               end
-            else
-               local fold_end = fn.foldclosedend(curr_line + 1)
-               if fold_end ~= -1 and fold_end ~= curr_line + 1 then
-                  visible_count = visible_count - 1
-               end
+            local fold_end = fn.foldclosedend(curr_line + 1)
+            if fold_end ~= -1 and fold_end ~= curr_line + 1 then
+               visible_count = visible_count - 1
             end
-
-            if curr_line < 0 then
-               return
-            end
-
-            reversed_text = reverse_line(lines, idx)
-            if not reversed_text and visible_count < count then
-               local fetch_count = count - visible_count
-               fetch_start = math.max(0, curr_line - fetch_count + 1)
-               lines = get_lines(fetch_start, curr_line - fetch_start + 1)
-               idx = #lines
-               reversed_text = reverse_line(lines, idx)
-            end
-
-            coroutine.yield()
          end
+
+         if curr_line < 0 then
+            return
+         end
+
+         text = lines[idx]
+         if not text and visible_count < count then
+            local fetch_count = count - visible_count
+            local fetch_size = math.min(chunk_size, fetch_count, curr_line + 1)
+            local fetch_start = curr_line - fetch_size + 1
+            lines = get_lines(fetch_start, fetch_size)
+            chunk_size = chunk_size * 2
+            idx = #lines
+            text = lines[idx]
+         end
+
+         coroutine.yield()
       end
    end)
 end
 
 ---Returns closure for finding balanced bracket
----@param left string opening bracket
----@param right string closing bracket
+---@param left integer opening bracket byte
+---@param right integer closing bracket byte
 ---@param backward boolean direction of the search
----@return fun(bracket: string): SearchStatus
+---@return fun(bracket: integer): SearchStatus
 local function skip_same_bracket(left, right, backward)
    local count = 0
    local same_bracket = backward and right or left
@@ -216,15 +227,14 @@ local function get_bracket()
    local text = api.nvim_get_current_line()
 
    if col > 0 and state.in_insert then
-      local before_char = text:sub(col, col)
-      if state.matchpairs[before_char] then
-         return state.matchpairs[before_char], line, col - 1
+      local before_byte = byte(text, col)
+      if before_byte and state.matchpairs[before_byte] then
+         return state.matchpairs[before_byte], line, col - 1
       end
    end
 
-   local inc_col = col + 1
-   local cursor_char = text:sub(inc_col, inc_col)
-   return state.matchpairs[cursor_char], line, col
+   local cursor_byte = byte(text, col + 1)
+   return cursor_byte and state.matchpairs[cursor_byte], line, col
 end
 
 ---Searches for the matching bracket, uses lua coroutines and
@@ -237,7 +247,7 @@ local function searchpair(id, co, skip_fn, callback)
    local batch_counter = 0
 
    local function step()
-      local co_ok, found_line, found_col, capture = coroutine.resume(co)
+      local co_ok, found_line, found_col, bracket = coroutine.resume(co)
       if not co_ok then
          callback()
          return
@@ -249,7 +259,7 @@ local function searchpair(id, co, skip_fn, callback)
       end
 
       if found_line then
-         local res = skip_fn(found_line, found_col, capture)
+         local res = skip_fn(found_line, found_col, bracket)
          if res == STATUS.abort then
             callback()
             return
@@ -338,7 +348,7 @@ function M.update()
 
    local matches = mp.backward and backward_matches or forward_matches
    local changedtick = api.nvim_buf_get_changedtick(0)
-   local co = matches(mp.pattern, line, col, max_lines)
+   local co = matches(mp.left, mp.right, line, col, max_lines)
 
    vim.schedule(function()
       searchpair(id, co, skip_fn, function(matchline, matchcol)

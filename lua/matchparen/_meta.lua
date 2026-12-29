@@ -1,9 +1,9 @@
 ---@meta types
 
 ---Determines what to do with the search result for the position `line`, `col`.
----@alias matchparen.SkipFunction fun(line: integer, col: integer, bracket?: string): SearchStatus
+---@alias matchparen.SkipFunction fun(line: integer, col: integer, bracket?: integer): SearchStatus
 
----@alias matchparen.MatchPairTable { left: string, right: string, pattern: string, backward: boolean }
+---@alias matchparen.MatchPairTable { left: integer, right: integer, backward: boolean }
 
 ---@class matchparen.Options
 ---@field enabled boolean # Determines whether the plugin should be enabled at neovim startup

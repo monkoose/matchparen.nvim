@@ -50,9 +50,9 @@ local function update_matchpairs()
    for l, r in pairs(split_matchpairs()) do
       -- Allow only single characters for pairs
       if #l == 1 and #r == 1 then
-         local pattern = "([" .. vim.pesc(l .. r) .. "])"
-         state.matchpairs[l] = { left = l, right = r, pattern = pattern, backward = false }
-         state.matchpairs[r] = { left = l, right = r, pattern = pattern, backward = true }
+         local left, right = string.byte(l), string.byte(r)
+         state.matchpairs[left] = { left = left, right = right, backward = false }
+         state.matchpairs[right] = { left = left, right = right, backward = true }
       end
    end
 end
