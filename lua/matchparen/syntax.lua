@@ -67,10 +67,11 @@ function M.skip_by_region(line, col)
    end
 
    -- Fixes a bug when synstack() returns incorrect results on first invocation
-   -- So we are calling it twice - here and inside is_skip_region()
-   fn.synstack(line + 1, col + 1)
-   local res = is_skip_region(line, col)
+   -- Known for `syntax sync match ... grouphere` which can be out of sync on CursorMoved
+   -- Prime syntax state with synID() before calling synstack() inside is_skip_region()
+   fn.synID(line + 1, col + 1, 0)
 
+   local res = is_skip_region(line, col)
    return function(l, c)
       local match_res = is_skip_region(l, c)
       return res == match_res and STATUS.ok or STATUS.skip
