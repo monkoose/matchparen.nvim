@@ -26,25 +26,6 @@ local function get_synname(synid)
    return string.lower(fn.synIDattr(synid, "name"))
 end
 
----Returns table with last three syntax ids
----under the `line` `col` position in the current buffer
----@param line integer 0-based line number
----@param col integer 0-based column number
----@return integer[]
-local function last3_synids(line, col)
-   local synstack = fn.synstack(line + 1, col + 1)
-   local len = #synstack
-   -- last three ids should be more than enough to determine
-   -- if syntax under the cursor belongs to some syntax group
-   -- at least for such groups like comment and string
-   -- which don't have a lot of nested groups
-   return {
-      synstack[len],
-      synstack[len - 1],
-      synstack[len - 2],
-   }
-end
-
 ---Returns true when `str` contains any element from the `tbl`
 ---@param str string
 ---@param tbl string[]
@@ -61,15 +42,17 @@ end
 ---Returns true when the cursor is inside any of `syntax_skip` groups
 ---@param line integer 0-based line number
 ---@param col integer 0-based column number
----@return SearchStatus
-local function is_syntax_skip_region(line, col)
-   for _, synid in ipairs(last3_synids(line, col)) do
-      local synname = get_synname(synid)
-      if str_contains_any(synname, syntax_skip) then
-         return STATUS.skip
+---@return boolean
+local function is_skip_region(line, col)
+   local synstack = fn.synstack(line + 1, col + 1)
+   local len = #synstack
+   -- Restrict long synstacks to only last 3 (it should be enough to determine String or Comment)
+   for i = len, math.max(1, len - 2), -1 do
+      if str_contains_any(get_synname(synstack[i]), syntax_skip) then
+         return true
       end
    end
-   return STATUS.ok
+   return false
 end
 
 ---Returns skip function for `search.match_pos()`
@@ -84,12 +67,12 @@ function M.skip_by_region(line, col)
    end
 
    -- Fixes a bug when synstack() returns incorrect results on first invocation
-   -- So we are calling it twice - here and inside is_syntax_skip_region()
+   -- So we are calling it twice - here and inside is_skip_region()
    fn.synstack(line + 1, col + 1)
-   local res = is_syntax_skip_region(line, col)
+   local res = is_skip_region(line, col)
 
    return function(l, c)
-      local match_res = is_syntax_skip_region(l, c)
+      local match_res = is_skip_region(l, c)
       return res == match_res and STATUS.ok or STATUS.skip
    end
 end
