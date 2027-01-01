@@ -1,4 +1,3 @@
-local state = require("matchparen.state")
 local STATUS = require("matchparen.enum").STATUS
 
 local api = vim.api
@@ -6,6 +5,7 @@ local ts = vim.treesitter
 
 local M = {}
 
+local BUFFER_SIZE_LIMIT = 100000
 local SKIP_TYPES = {
    string = true,
    comment = true,
@@ -40,6 +40,15 @@ local function collect_trees(highlighter)
    local trees = {}
    if not highlighter.tree then
       return trees
+   end
+
+   local first_tree = highlighter.tree:trees()[1]
+   if
+      first_tree
+      and not highlighter.tree:is_valid(true)
+      and first_tree:root():byte_length() < BUFFER_SIZE_LIMIT
+   then
+      highlighter.tree:parse()
    end
 
    highlighter.tree:for_each_tree(function(tree, langtree)
@@ -202,14 +211,6 @@ function M.skip_by_region(line, col, backward)
 
    local c = cache
    local skip_node = find_skip_node(c, line, col)
-
-   -- FiXME: requires only to fix annoying bug for treesitter strings
-   -- that still shows that char after the string belongs to this string
-   if skip_node and skip_node.string and state.in_insert then
-      if not in_range(skip_node.sr, skip_node.sc, skip_node.er, skip_node.ec, line, col + 1) then
-         skip_node = nil
-      end
-   end
 
    if skip_node then
       return make_stop_function(skip_node, backward)
